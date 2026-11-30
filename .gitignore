@@ -1,0 +1,17 @@
+# Build output
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.log
+
+# App state
+config.txt
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+.vs/
