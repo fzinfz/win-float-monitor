@@ -181,10 +181,9 @@ void MetricsCollector::SampleNetwork(Metrics& out) {
 }
 
 void MetricsCollector::SampleNetworkInfo(Metrics& out) {
-    // Resolve the active adapter friendly name + its IPv4 address.
+    // Resolve every active adapter with its IPv4 address.
     // Link-local (169.*.*.*) and loopback (127.*) addresses are ignored.
-    out.nicName.clear();
-    out.ipV4.clear();
+    out.nics.clear();
 
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
                   GAA_FLAG_SKIP_DNS_SERVER;
@@ -220,9 +219,11 @@ void MetricsCollector::SampleNetworkInfo(Metrics& out) {
             }
             wchar_t ip[32] = {};
             swprintf_s(ip, L"%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
-            out.ipV4 = ip;
-            out.nicName = (a->FriendlyName != nullptr) ? a->FriendlyName : L"";
-            return;
+            NicInfo info;
+            info.ipV4 = ip;
+            info.name = (a->FriendlyName != nullptr) ? a->FriendlyName : L"";
+            out.nics.push_back(std::move(info));
+            break;  // first valid IPv4 per adapter
         }
     }
 }
@@ -244,9 +245,9 @@ std::wstring FormatSpeed(double bps) {
 std::wstring FormatBytes(double n) {
     wchar_t buf[32] = {};
     if (n >= 1024.0 * 1024.0 * 1024.0) {
-        swprintf_s(buf, L"%.1fGB", n / (1024.0 * 1024.0 * 1024.0));
+        swprintf_s(buf, L"%.1fG", n / (1024.0 * 1024.0 * 1024.0));
     } else {
-        swprintf_s(buf, L"%.0fMB", n / (1024.0 * 1024.0));
+        swprintf_s(buf, L"%.0fM", n / (1024.0 * 1024.0));
     }
     return buf;
 }

@@ -18,37 +18,22 @@
 #include <cstdio>
 #include <string>
 
+#include "config.h"
 #include "metrics.h"
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 
-// ------------------------------------------------------------------ theme
-constexpr COLORREF kBg = RGB(0x1e, 0x1e, 0x2e);
-constexpr COLORREF kPanel = RGB(0x28, 0x28, 0x3a);
-constexpr COLORREF kFg = RGB(0xcd, 0xd6, 0xf4);
-constexpr COLORREF kFgDim = RGB(0x7f, 0x84, 0x9c);
-constexpr COLORREF kBarBg = RGB(0x3b, 0x3b, 0x52);
-constexpr COLORREF kCpu = RGB(0x89, 0xb4, 0xfa);
-constexpr COLORREF kMem = RGB(0xa6, 0xe3, 0xa1);
-constexpr COLORREF kUp = RGB(0xf9, 0xe2, 0xaf);
-constexpr COLORREF kDown = RGB(0x94, 0xe2, 0xd5);
-constexpr COLORREF kWarn = RGB(0xfa, 0xb3, 0x87);
-constexpr COLORREF kCrit = RGB(0xf3, 0x8b, 0xa8);
-
-// ----------------------------------------------------------------- layout
-constexpr int kWinW = 320;
-constexpr int kWinH = 180;
-constexpr int kPad = 12;
-constexpr int kBarW = 118;
-constexpr int kBarH = 8;
-constexpr int kRowH = 22;
+// ------------------------------------------------------- derived geometry
+// Computed from the tunable values in config.h (96-DPI design units).
+constexpr int kPanelTop = kHeaderTop + kHeaderH + kGap;
+constexpr int kPanelH = kPanelPadY * 2 + kRowH * 2;
+constexpr int kNetTop = kPanelTop + kPanelH + kGap;  // UP row y
 
 constexpr wchar_t kClassName[] = L"WinFloatMonitorClass";
 constexpr wchar_t kAppTitle[] = L"win-float-monitor";
 constexpr UINT_PTR kTimerId = 1;
-constexpr UINT kRefreshMs = 1000;
 constexpr int kIdExit = 1001;
 
 // Globals (single window process)
@@ -57,6 +42,10 @@ static Metrics g_metrics;
 static HFONT g_fontUi = nullptr;
 static HFONT g_fontVal = nullptr;
 static std::wstring g_configPath;
+static int g_dpi = 96;
+
+// Scale a 96-DPI design unit to the current DPI.
+static int S(int v) { return MulDiv(v, g_dpi, 96); }
 
 // ----------------------------------------------------------------- config
 static std::wstring ExeDir() {
@@ -141,15 +130,17 @@ static void PaintText(HDC hdc, const std::wstring& s, RECT rc, UINT format,
 
 static void DrawBar(HDC hdc, int x, int y, double pct, COLORREF fill) {
     pct = (pct < 0.0) ? 0.0 : (pct > 100.0 ? 100.0 : pct);
+    const int barW = S(kBarW);
+    const int barH = S(kBarH);
     HBRUSH bg = CreateSolidBrush(kBarBg);
-    RECT br{x, y, x + kBarW, y + kBarH};
+    RECT br{x, y, x + barW, y + barH};
     FillRect(hdc, &br, bg);
     DeleteObject(bg);
 
-    const int fw = static_cast<int>(kBarW * pct / 100.0);
+    const int fw = static_cast<int>(barW * pct / 100.0);
     if (fw > 0) {
         HBRUSH fg = CreateSolidBrush(fill);
-        RECT fr{x, y, x + fw, y + kBarH};
+        RECT fr{x, y, x + fw, y + barH};
         FillRect(hdc, &fr, fg);
         DeleteObject(fg);
     }
@@ -161,9 +152,21 @@ static COLORREF PercentColor(double pct) {
     return kFg;
 }
 
+// Rows needed for the NIC section (always at least one, showing "-").
+static int NicRowCount() {
+    return g_metrics.nics.empty() ? 1
+                                  : static_cast<int>(g_metrics.nics.size());
+}
+
+// Window height for the current NIC row count.
+static int WindowHeightForNicRows() {
+    return S(kNetTop) + (2 + NicRowCount()) * S(kRowH) + S(kBottomPad);
+}
+
 // Close button box in client coordinates (top-right corner).
 static RECT CloseBtnRect(int clientW) {
-    return RECT{clientW - 32, 6, clientW - 8, 30};
+    return RECT{clientW - S(kCloseRight + kCloseBtn), S(kHeaderTop),
+                clientW - S(kCloseRight), S(kHeaderTop + kCloseBtn)};
 }
 
 // 3-letter English weekday names indexed by SYSTEMTIME::wDayOfWeek (0=Sun).
@@ -197,10 +200,11 @@ static void Paint(HWND hwnd) {
     swprintf_s(dateText, L"%04u-%02u-%02u %s", st.wYear, st.wMonth, st.wDay,
                kWeekdays[st.wDayOfWeek % 7]);
 
-    RECT titleRc{kPad, 8, w / 2, 26};
+    RECT titleRc{S(kPad), S(kHeaderTop), w / 2, S(kHeaderTop + kHeaderH)};
     PaintText(mem, dateText, titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
               kFgDim, g_fontUi);
-    RECT clockRc{w / 2, 8, w - 36, 26};
+    RECT clockRc{w / 2, S(kHeaderTop), w - S(kCloseRight + kCloseBtn),
+                 S(kHeaderTop + kHeaderH)};
     PaintText(mem, clock, clockRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
               kFgDim, g_fontVal);
 
@@ -210,33 +214,38 @@ static void Paint(HWND hwnd) {
               kFgDim, g_fontVal);
 
     // CPU / MEM metric rows inside a panel
-    const int panelTop = 30;
-    const int panelH = kRowH * 2 + 10;
-    RECT panel{kPad, panelTop, w - kPad, panelTop + panelH};
+    const int panelTop = S(kPanelTop);
+    const int panelH = S(kPanelH);
+    RECT panel{S(kPad), panelTop, w - S(kPad), panelTop + panelH};
     HBRUSH panelBrush = CreateSolidBrush(kPanel);
     FillRect(mem, &panel, panelBrush);
     DeleteObject(panelBrush);
 
     auto metricRow = [&](int rowIdx, const wchar_t* name, double pct,
                          COLORREF barColor, const std::wstring& detail) {
-        const int y = panelTop + 8 + rowIdx * kRowH;
-        RECT nameRc{kPad + 8, y, kPad + 52, y + kRowH};
+        const int rowH = S(kRowH);
+        const int y = panelTop + S(kPanelPadY) + rowIdx * rowH;
+        const int x0 = S(kPad) + S(kPanelPadX);
+        RECT nameRc{x0, y, x0 + S(kLabelW), y + rowH};
         PaintText(mem, name, nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                   kFgDim, g_fontUi);
 
-        DrawBar(mem, kPad + 56, y + (kRowH - kBarH) / 2, pct, barColor);
+        DrawBar(mem, x0 + S(kLabelW) + S(kColGap), y + (rowH - S(kBarH)) / 2,
+                pct, barColor);
 
         wchar_t pctText[16] = {};
         swprintf_s(pctText, L"%.0f%%", pct);
-        RECT pctRc{w - kPad - 116, y, w - kPad - 62, y + kRowH};
-        PaintText(mem, pctText, pctRc,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-                  PercentColor(pct), g_fontVal);
-
-        RECT detRc{w - kPad - 58, y, w - kPad, y + kRowH};
+        RECT detRc{w - S(kPad) - S(kPanelPadX) - S(kDetailW), y,
+                   w - S(kPad) - S(kPanelPadX), y + rowH};
         PaintText(mem, detail, detRc,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                   kFgDim, g_fontVal);
+
+        RECT pctRc{detRc.left - S(kColGap) - S(kPctW), y, detRc.left - S(kColGap),
+                   y + rowH};
+        PaintText(mem, pctText, pctRc,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+                  PercentColor(pct), g_fontVal);
     };
 
     // CPU row: cores/threads after the bar (e.g. 4C8T).
@@ -248,42 +257,67 @@ static void Paint(HWND hwnd) {
               FormatBytes(g_metrics.memTotalBytes));
 
     // Network rows
-    const int netTop = panelTop + panelH + 8;
+    const int netTop = S(kNetTop);
     auto netRow = [&](int rowIdx, const wchar_t* name, double bps,
                       COLORREF nameColor) {
-        const int y = netTop + rowIdx * kRowH;
-        RECT nameRc{kPad + 8, y, kPad + 60, y + kRowH};
+        const int rowH = S(kRowH);
+        const int y = netTop + rowIdx * rowH;
+        const int x0 = S(kPad) + S(kPanelPadX);
+        RECT nameRc{x0, y, x0 + S(kNetLabelW), y + rowH};
         PaintText(mem, name, nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                   nameColor, g_fontUi);
-        RECT valRc{kPad + 64, y, w - kPad - 8, y + kRowH};
+        RECT valRc{x0 + S(kNetLabelW) + S(kColGap), y,
+                   w - S(kPad) - S(kPanelPadX), y + rowH};
         PaintText(mem, FormatSpeed(bps), valRc,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, kFg, g_fontVal);
     };
     netRow(0, L"UP", g_metrics.upBps, kUp);
     netRow(1, L"DOWN", g_metrics.downBps, kDown);
 
-    // NIC row: IPv4 on the left (width measured from text so it never
-    // truncates), adapter name (ellipsized) takes the remaining space.
+    // NIC rows: one per active adapter. IPv4 on the left (column width fits
+    // the longest IP so rows align), adapter name (ellipsized) on the right.
     {
-        const int y = netTop + 2 * kRowH;
-        const std::wstring ip = g_metrics.ipV4.empty() ? L"-" : g_metrics.ipV4;
+        const int rows = NicRowCount();
 
-        SIZE ipSize{};
-        HGDIOBJ oldFont = SelectObject(mem, g_fontVal);
-        GetTextExtentPoint32W(mem, ip.c_str(), static_cast<int>(ip.size()),
-                              &ipSize);
-        SelectObject(mem, oldFont);
-        const int ipW = ipSize.cx + 2;
+        // Measure the widest IP so the name column starts at a fixed x.
+        int ipColW = 0;
+        for (int i = 0; i < rows; ++i) {
+            const std::wstring ip =
+                (i < static_cast<int>(g_metrics.nics.size()) &&
+                 !g_metrics.nics[i].ipV4.empty())
+                    ? g_metrics.nics[i].ipV4
+                    : L"-";
+            SIZE ipSize{};
+            HGDIOBJ oldFont = SelectObject(mem, g_fontVal);
+            GetTextExtentPoint32W(mem, ip.c_str(),
+                                  static_cast<int>(ip.size()), &ipSize);
+            SelectObject(mem, oldFont);
+            if (ipSize.cx + S(kColGap) > ipColW) {
+                ipColW = ipSize.cx + S(kColGap);
+            }
+        }
 
-        RECT ipRc{kPad + 8, y, kPad + 8 + ipW, y + kRowH};
-        PaintText(mem, ip, ipRc,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, kFg, g_fontVal);
+        for (int i = 0; i < rows; ++i) {
+            const int y = netTop + (2 + i) * S(kRowH);
+            const int x0 = S(kPad) + S(kPanelPadX);
+            const bool has = i < static_cast<int>(g_metrics.nics.size());
+            const std::wstring ip = (has && !g_metrics.nics[i].ipV4.empty())
+                                        ? g_metrics.nics[i].ipV4
+                                        : L"-";
+            const std::wstring name = (has && !g_metrics.nics[i].name.empty())
+                                          ? g_metrics.nics[i].name
+                                          : L"-";
 
-        RECT nicRc{kPad + 12 + ipW, y, w - kPad - 8, y + kRowH};
-        PaintText(mem, g_metrics.nicName.empty() ? L"-" : g_metrics.nicName,
-                  nicRc,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                  kFgDim, g_fontUi);
+            RECT ipRc{x0, y, x0 + ipColW, y + S(kRowH)};
+            PaintText(mem, ip, ipRc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, kFg, g_fontVal);
+
+            RECT nicRc{x0 + ipColW + S(kColGap), y, w - S(kPad) - S(kPanelPadX),
+                       y + S(kRowH)};
+            PaintText(mem, name, nicRc,
+                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                      kFgDim, g_fontUi);
+        }
     }
 
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
@@ -354,9 +388,38 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_TIMER:
             if (wParam == kTimerId && g_collector) {
                 g_metrics = g_collector->Sample();
+                // Grow/shrink when the NIC row count changes.
+                const int wantH = WindowHeightForNicRows();
+                RECT wr{};
+                GetWindowRect(hwnd, &wr);
+                if (wr.bottom - wr.top != wantH) {
+                    SetWindowPos(hwnd, nullptr, 0, 0, S(kWinW), wantH,
+                                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
+
+        case WM_DPICHANGED: {
+            // Moved to a monitor with a different DPI: rescale fonts/layout.
+            g_dpi = HIWORD(wParam);
+            if (g_fontUi) DeleteObject(g_fontUi);
+            if (g_fontVal) DeleteObject(g_fontVal);
+            g_fontUi = CreateFontW(-MulDiv(kFontUiPt, g_dpi, 72), 0, 0, 0,
+                                   FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                   DEFAULT_PITCH, kFontUiName);
+            g_fontVal = CreateFontW(-MulDiv(kFontValPt, g_dpi, 72), 0, 0, 0,
+                                    FW_BOLD, FALSE, FALSE, FALSE,
+                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                    FIXED_PITCH | FF_MODERN, kFontValName);
+            const RECT* r = reinterpret_cast<const RECT*>(lParam);
+            SetWindowPos(hwnd, nullptr, r->left, r->top, S(kWinW),
+                         WindowHeightForNicRows(), SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
 
         case WM_PAINT:
             Paint(hwnd);
@@ -388,6 +451,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     // Crisp text on high-DPI displays.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    g_dpi = GetDpiForSystem();
 
     g_configPath = ExeDir() + L"\\config.txt";
     MetricsCollector collector;
@@ -407,30 +471,33 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     LoadPosition(x, y);
 
     // WS_EX_TOOLWINDOW hides the window from the taskbar and Alt-Tab.
+    // Initial height assumes one NIC row; refit after the first Sample().
     HWND hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, kAppTitle,
-        WS_POPUP, x, y, kWinW, kWinH, nullptr, nullptr, hInstance, nullptr);
+        WS_POPUP, x, y, S(kWinW), WindowHeightForNicRows(), nullptr, nullptr,
+        hInstance, nullptr);
     if (!hwnd) {
         return 1;
     }
 
     RoundCorners(hwnd);
 
-    // Fonts (Segoe UI / Consolas), sized for 96-dpi points.
-    HDC screen = GetDC(hwnd);
-    const int dpi = GetDeviceCaps(screen, LOGPIXELSY);
-    ReleaseDC(hwnd, screen);
-    g_fontUi = CreateFontW(-MulDiv(9, dpi, 72), 0, 0, 0, FW_SEMIBOLD, FALSE,
-                           FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH, L"Segoe UI");
-    g_fontVal = CreateFontW(-MulDiv(10, dpi, 72), 0, 0, 0, FW_BOLD, FALSE,
-                            FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            FIXED_PITCH | FF_MODERN, L"Consolas");
+    // Fonts (config.h faces), sized for 96-dpi points.
+    g_fontUi = CreateFontW(-MulDiv(kFontUiPt, g_dpi, 72), 0, 0, 0, FW_SEMIBOLD,
+                           FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, kFontUiName);
+    g_fontVal = CreateFontW(-MulDiv(kFontValPt, g_dpi, 72), 0, 0, 0, FW_BOLD,
+                            FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN,
+                            kFontValName);
 
     SetTimer(hwnd, kTimerId, kRefreshMs, nullptr);
     g_metrics = collector.Sample();
+    // Fit the window to the initial NIC row count.
+    SetWindowPos(hwnd, nullptr, 0, 0, S(kWinW), WindowHeightForNicRows(),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);

@@ -10,6 +10,13 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
+
+// One active network adapter with its IPv4 address.
+struct NicInfo {
+    std::wstring name;           // adapter friendly name
+    std::wstring ipV4;           // dotted IPv4 (never 169.*.*.* / 127.*)
+};
 
 // One-shot snapshot of all monitored metrics.
 struct Metrics {
@@ -21,8 +28,7 @@ struct Metrics {
     double downBps = 0.0;        // bytes / sec
     int cpuCores = 0;            // physical cores
     int cpuThreads = 0;          // logical processors
-    std::wstring nicName;        // active adapter friendly name
-    std::wstring ipV4;           // dotted IPv4 (never 169.*.*.*)
+    std::vector<NicInfo> nics;   // one entry per active adapter
 };
 
 // Samples counters once per tick and derives throughput from deltas.
