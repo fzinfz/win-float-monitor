@@ -62,8 +62,8 @@ private:
     ULONGLONG prevIdle_ = 0;
     ULONGLONG prevKernel_ = 0;
     ULONGLONG prevUser_ = 0;
-    unsigned long prevInOctets_ = 0;
-    unsigned long prevOutOctets_ = 0;
+    ULONGLONG prevInOctets_ = 0;
+    ULONGLONG prevOutOctets_ = 0;
     ULONGLONG prevNetTickMs_ = 0;
     ULONGLONG prevProcessNetTickMs_ = 0;
     struct TcpBytes {

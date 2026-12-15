@@ -30,7 +30,7 @@ config.txt        # 窗口位置 + UP/DOWN 阈值 + 替换开关（自动生成�
 | 标题 | 日期 + 星期 3 位英文（左，如 `2026-11-30 MON`）+ 时钟居中（`HH:MM:SS`）+ 💾 保存 + ⚙ 设置 + X 关闭按钮 | `GetLocalTime` |
 | CPU | 占用率 % + 进度条（≥75% 橙色，≥90% 红色）+ 核心/线程数（如 4C8T） | `GetSystemTimes` / `GetLogicalProcessorInformation` |
 | MEM | 占用率 % + 进度条 + 总内存（如 15.6GB） | `GlobalMemoryStatusEx` |
-| UP | 上行速率（B/s ~ GB/s 自适应）；速率 ≥ 阈值时标签替换为 top 上行进程名，未替换时显示 `UP < 阈值`（见下节） | `GetIfTable` Octets 差值 + TCP ESTATS 按进程统计 |
+| UP | 上行速率（B/s ~ GB/s 自适应）；速率 ≥ 阈值时标签替换为 top 上行进程名，未替换时显示 `UP < 阈值`（见下节） | `GetIfTable2` Octets 差值（跳过 NDIS 筛选器克隆行）+ TCP ESTATS 按进程统计 |
 | DOWN | 下行速率；速率 ≥ 阈值时标签替换为 top 下行进程名，未替换时显示 `DOWN < 阈值` | 同上 |
 | NIC | 每个活跃网卡一行：IPv4（左，列宽自适应）+ 网卡名（右，超长省略号），忽略 `169.*.*.*` 与 `127.*`，窗口高度随网卡数自适应 | `GetAdaptersAddresses` |
 
@@ -76,7 +76,7 @@ constexpr UINT kRefreshMs = 1000;  // 刷新间隔(ms)
 2. 逐连接启用 ESTATS 并读取累计收/发字节；
 3. 按连接保存上次累计值，相邻两次采样（1s）做差分、按 PID 聚合（收/发分开）——差分方式使重连不会产生速率尖峰；
 4. 聚合字节最多的 PID 即 top 进程，`CreateToolhelp32Snapshot` 进程快照解析 exe 名（`ProcessNameForPid`）；
-5. 进程速率 = Δ字节 / Δ秒；与 `GetIfTable` 的总速率一起，分别和 `upThresholdBps` / `downThresholdBps` 比较，决定标签是否替换。
+5. 进程速率 = Δ字节 / Δ秒；与 `GetIfTable2` 的总速率一起，分别和 `upThresholdBps` / `downThresholdBps` 比较，决定标签是否替换。
 
 **以管理员权限自动运行**（推荐 `install-autostart.bat`，双击后 UAC 确认一次）：
 
@@ -98,7 +98,7 @@ schtasks /create /tn "WinFloatMonitor" /tr "\"<exe路径>\"" /sc onlogon /rl hig
 src/config.h      # 可调参数：配色 / 布局间距 / 列宽 / 字体 / 刷新间隔
 src/main.cpp      # Win32 窗口 / 拖动 / GDI 绘制 / 设置窗口 / 配置持久化
 src/metrics.h     # 指标采集接口
-src/metrics.cpp   # GetSystemTimes / GlobalMemoryStatusEx / GetIfTable / GetAdaptersAddresses / TCP ESTATS 按进程统计
+src/metrics.cpp   # GetSystemTimes / GlobalMemoryStatusEx / GetIfTable2 / GetAdaptersAddresses / TCP ESTATS 按进程统计
 ```
 
 ## 环境

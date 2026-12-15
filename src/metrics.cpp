@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -24,11 +25,6 @@ ULONGLONG FileTimeToU64(const FILETIME& ft) {
     u.LowPart = ft.dwLowDateTime;
     u.HighPart = ft.dwHighDateTime;
     return u.QuadPart;
-}
-
-// Wrap-safe delta for the 32-bit per-interface octet counters.
-unsigned long DeltaU32(unsigned long now, unsigned long prev) {
-    return (now >= prev) ? (now - prev) : (0xFFFFFFFFul - prev + now + 1ul);
 }
 
 // Convert an ANSI C string to std::wstring.
@@ -185,42 +181,41 @@ void MetricsCollector::SampleMemory(Metrics& out) {
 }
 
 void MetricsCollector::SampleNetwork(Metrics& out) {
-    // GetIfTable returns a snapshot of all interfaces with 32-bit octet
-    // counters; deltas give throughput. Wrap-safe via DeltaU32.
-    ULONG bufLen = 0;
-    GetIfTable(nullptr, &bufLen, FALSE);
-    if (bufLen == 0) {
+    // GetIfTable2 returns one row per interface with 64-bit octet counters.
+    // One physical NIC shows up as several rows: the real interface plus one
+    // clone per bound NDIS filter driver (QoS Packet Scheduler, Npcap, WFP
+    // ...), each mirroring the same octet counters. Summing every row counts
+    // traffic once per filter and inflates the rate (8x on some machines), so
+    // skip the FilterInterface rows and only sum the real interfaces.
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR) {
         return;
     }
 
-    std::string storage(bufLen, '\0');
-    auto* table = reinterpret_cast<MIB_IFTABLE*>(storage.data());
-    if (GetIfTable(table, &bufLen, FALSE) != NO_ERROR) {
-        return;
-    }
-
-    unsigned long inOctets = 0;
-    unsigned long outOctets = 0;
-    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
-        const MIB_IFROW& row = table->table[i];
-        // Skip loopback and non-operational interfaces.
-        if (row.dwType == IF_TYPE_SOFTWARE_LOOPBACK ||
-            row.dwOperStatus != IF_OPER_STATUS_OPERATIONAL) {
+    ULONGLONG inOctets = 0;
+    ULONGLONG outOctets = 0;
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const MIB_IF_ROW2& row = table->Table[i];
+        // Skip loopback, non-operational interfaces and NDIS filter clones.
+        if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK ||
+            row.OperStatus != IfOperStatusUp ||
+            row.InterfaceAndOperStatusFlags.FilterInterface) {
             continue;
         }
-        inOctets += row.dwInOctets;
-        outOctets += row.dwOutOctets;
+        inOctets += row.InOctets;
+        outOctets += row.OutOctets;
     }
+    FreeMibTable(table);
 
     const ULONGLONG nowMs = GetTickCount64();
     if (netPrimed_) {
         const ULONGLONG dtMs = nowMs - prevNetTickMs_;
         if (dtMs > 0) {
             const double seconds = static_cast<double>(dtMs) / 1000.0;
-            const unsigned long dIn = DeltaU32(inOctets, prevInOctets_);
-            const unsigned long dOut = DeltaU32(outOctets, prevOutOctets_);
-            out.downBps = static_cast<double>(dIn) / seconds;
-            out.upBps = static_cast<double>(dOut) / seconds;
+            // 64-bit counters: plain deltas are wrap-safe in practice.
+            out.downBps =
+                static_cast<double>(inOctets - prevInOctets_) / seconds;
+            out.upBps = static_cast<double>(outOctets - prevOutOctets_) / seconds;
         }
     }
 
