@@ -9,6 +9,8 @@
 #endif
 #include <windows.h>
 
+#include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,10 @@ struct Metrics {
     double memTotalBytes = 0.0;
     double upBps = 0.0;          // bytes / sec
     double downBps = 0.0;        // bytes / sec
+    double topDownBps = 0.0;     // fastest per-process TCP download rate
+    std::wstring topDownProcess; // executable name for topDownBps
+    double topUpBps = 0.0;       // fastest per-process TCP upload rate
+    std::wstring topUpProcess;   // executable name for topUpBps
     int cpuCores = 0;            // physical cores
     int cpuThreads = 0;          // logical processors
     std::vector<NicInfo> nics;   // one entry per active adapter
@@ -40,12 +46,32 @@ public:
     Metrics Sample();
 
 private:
+    struct TcpConnectionKey {
+        DWORD pid = 0;
+        int addressFamily = 0;
+        std::array<unsigned char, 16> localAddress{};
+        DWORD localScopeId = 0;
+        DWORD localPort = 0;
+        std::array<unsigned char, 16> remoteAddress{};
+        DWORD remoteScopeId = 0;
+        DWORD remotePort = 0;
+
+        bool operator<(const TcpConnectionKey& other) const;
+    };
+
     ULONGLONG prevIdle_ = 0;
     ULONGLONG prevKernel_ = 0;
     ULONGLONG prevUser_ = 0;
     unsigned long prevInOctets_ = 0;
     unsigned long prevOutOctets_ = 0;
     ULONGLONG prevNetTickMs_ = 0;
+    ULONGLONG prevProcessNetTickMs_ = 0;
+    struct TcpBytes {
+        ULONGLONG in = 0;
+        ULONGLONG out = 0;
+    };
+    std::map<TcpConnectionKey, TcpBytes> prevTcpBytes_;
+    bool elevated_ = false;  // per-process TCP stats need an elevated token
     bool cpuPrimed_ = false;
     bool netPrimed_ = false;
     int cpuCores_ = 0;
@@ -54,9 +80,14 @@ private:
     double SampleCpu();
     static void SampleMemory(Metrics& out);
     void SampleNetwork(Metrics& out);
+    void SampleProcessNetwork(Metrics& out);
     static void SampleNetworkInfo(Metrics& out);
     void QueryCpuTopology();
 };
+
+// True when this process runs with an elevated (administrator) token.
+// Per-process TCP stats (SetPerTcpConnectionEStats) require elevation.
+bool IsProcessElevated();
 
 // Format bytes/sec as "B/s", "KB/s", "MB/s" or "GB/s".
 std::wstring FormatSpeed(double bps);

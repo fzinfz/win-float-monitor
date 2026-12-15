@@ -2,15 +2,20 @@
 #include "metrics.h"
 
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
 #pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "advapi32.lib")  // OpenProcessToken / GetTokenInformation
 
 namespace {
 
@@ -40,9 +45,53 @@ std::wstring Widen(const char* s) {
     return w;
 }
 
+std::wstring ProcessNameForPid(DWORD pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    std::wstring name;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == pid) {
+                name = pe.szExeFile;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return name;
+}
+
 }  // namespace
 
+// True when this process runs with an elevated (administrator) token.
+// SetPerTcpConnectionEStats on other processes' connections requires it.
+bool IsProcessElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const BOOL ok = GetTokenInformation(token, TokenElevation, &elevation,
+                                        sizeof(elevation), &size);
+    CloseHandle(token);
+    return ok && elevation.TokenIsElevated != 0;
+}
+
+bool MetricsCollector::TcpConnectionKey::operator<(
+    const TcpConnectionKey& other) const {
+    return std::tie(pid, addressFamily, localAddress, localScopeId, localPort,
+                    remoteAddress, remoteScopeId, remotePort) <
+           std::tie(other.pid, other.addressFamily, other.localAddress,
+                    other.localScopeId, other.localPort, other.remoteAddress,
+                    other.remoteScopeId, other.remotePort);
+}
+
 MetricsCollector::MetricsCollector() {
+    elevated_ = IsProcessElevated();
     // Prime CPU baseline so the first real sample is meaningful.
     FILETIME idle{}, kernel{}, user{};
     if (GetSystemTimes(&idle, &kernel, &user)) {
@@ -88,6 +137,7 @@ Metrics MetricsCollector::Sample() {
     m.cpuPercent = SampleCpu();
     SampleMemory(m);
     SampleNetwork(m);
+    SampleProcessNetwork(m);
     SampleNetworkInfo(m);
     m.cpuCores = cpuCores_;
     m.cpuThreads = cpuThreads_;
@@ -178,6 +228,157 @@ void MetricsCollector::SampleNetwork(Metrics& out) {
     prevOutOctets_ = outOctets;
     prevNetTickMs_ = nowMs;
     netPrimed_ = true;
+}
+
+void MetricsCollector::SampleProcessNetwork(Metrics& out) {
+    if (!elevated_) {
+        return;  // SetPerTcpConnectionEStats fails with ACCESS_DENIED otherwise
+    }
+    const ULONGLONG nowMs = GetTickCount64();
+    std::map<TcpConnectionKey, TcpBytes> current;
+    std::map<DWORD, ULONGLONG> receivedByPid;
+    std::map<DWORD, ULONGLONG> sentByPid;
+
+    // Enable TCP data estimation and snapshot cumulative received/sent bytes.
+    // Deltas are tracked per connection so reconnects cannot create spikes.
+    auto record = [&](const TcpConnectionKey& key, auto row) {
+        TCP_ESTATS_DATA_RW_v0 enable{};
+        enable.EnableCollection = TRUE;
+        DWORD status = 0;
+        if constexpr (std::is_same_v<decltype(row), MIB_TCPROW>) {
+            status = SetPerTcpConnectionEStats(
+                &row, TcpConnectionEstatsData,
+                reinterpret_cast<PUCHAR>(&enable), 0, sizeof(enable), 0);
+        } else {
+            status = SetPerTcp6ConnectionEStats(
+                &row, TcpConnectionEstatsData,
+                reinterpret_cast<PUCHAR>(&enable), 0, sizeof(enable), 0);
+        }
+        if (status != NO_ERROR) {
+            return;
+        }
+
+        TCP_ESTATS_DATA_ROD_v0 data{};
+        if constexpr (std::is_same_v<decltype(row), MIB_TCPROW>) {
+            status = GetPerTcpConnectionEStats(
+                &row, TcpConnectionEstatsData, nullptr, 0, 0, nullptr, 0, 0,
+                reinterpret_cast<PUCHAR>(&data), 0, sizeof(data));
+        } else {
+            status = GetPerTcp6ConnectionEStats(
+                &row, TcpConnectionEstatsData, nullptr, 0, 0, nullptr, 0, 0,
+                reinterpret_cast<PUCHAR>(&data), 0, sizeof(data));
+        }
+        if (status != NO_ERROR) {
+            return;
+        }
+
+        current[key] = {data.DataBytesIn, data.DataBytesOut};
+        const auto previous = prevTcpBytes_.find(key);
+        if (previous != prevTcpBytes_.end()) {
+            if (data.DataBytesIn >= previous->second.in) {
+                receivedByPid[key.pid] += data.DataBytesIn - previous->second.in;
+            }
+            if (data.DataBytesOut >= previous->second.out) {
+                sentByPid[key.pid] += data.DataBytesOut - previous->second.out;
+            }
+        }
+    };
+
+    ULONG size = 0;
+    if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET,
+                            TCP_TABLE_OWNER_PID_ALL, 0) ==
+        ERROR_INSUFFICIENT_BUFFER) {
+        std::vector<BYTE> storage(size);
+        auto* table = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(storage.data());
+        if (GetExtendedTcpTable(table, &size, FALSE, AF_INET,
+                                TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR) {
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                const auto& source = table->table[i];
+                if (source.dwState != MIB_TCP_STATE_ESTAB) {
+                    continue;
+                }
+                TcpConnectionKey key;
+                key.pid = source.dwOwningPid;
+                key.addressFamily = AF_INET;
+                key.localPort = source.dwLocalPort;
+                key.remotePort = source.dwRemotePort;
+                memcpy(key.localAddress.data(), &source.dwLocalAddr,
+                       sizeof(source.dwLocalAddr));
+                memcpy(key.remoteAddress.data(), &source.dwRemoteAddr,
+                       sizeof(source.dwRemoteAddr));
+                MIB_TCPROW row{};
+                row.dwState = source.dwState;
+                row.dwLocalAddr = source.dwLocalAddr;
+                row.dwLocalPort = source.dwLocalPort;
+                row.dwRemoteAddr = source.dwRemoteAddr;
+                row.dwRemotePort = source.dwRemotePort;
+                record(key, row);
+            }
+        }
+    }
+
+    size = 0;
+    if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET6,
+                            TCP_TABLE_OWNER_PID_ALL, 0) ==
+        ERROR_INSUFFICIENT_BUFFER) {
+        std::vector<BYTE> storage(size);
+        auto* table = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(storage.data());
+        if (GetExtendedTcpTable(table, &size, FALSE, AF_INET6,
+                                TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR) {
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                const auto& source = table->table[i];
+                if (source.dwState != MIB_TCP_STATE_ESTAB) {
+                    continue;
+                }
+                TcpConnectionKey key;
+                key.pid = source.dwOwningPid;
+                key.addressFamily = AF_INET6;
+                key.localScopeId = source.dwLocalScopeId;
+                key.localPort = source.dwLocalPort;
+                key.remoteScopeId = source.dwRemoteScopeId;
+                key.remotePort = source.dwRemotePort;
+                memcpy(key.localAddress.data(), source.ucLocalAddr,
+                       key.localAddress.size());
+                memcpy(key.remoteAddress.data(), source.ucRemoteAddr,
+                       key.remoteAddress.size());
+                MIB_TCP6ROW row{};
+                row.State = static_cast<MIB_TCP_STATE>(source.dwState);
+                row.dwLocalScopeId = source.dwLocalScopeId;
+                row.dwLocalPort = source.dwLocalPort;
+                row.dwRemoteScopeId = source.dwRemoteScopeId;
+                row.dwRemotePort = source.dwRemotePort;
+                memcpy(&row.LocalAddr, source.ucLocalAddr,
+                       sizeof(row.LocalAddr));
+                memcpy(&row.RemoteAddr, source.ucRemoteAddr,
+                       sizeof(row.RemoteAddr));
+                record(key, row);
+            }
+        }
+    }
+
+    prevTcpBytes_.swap(current);
+    if (prevProcessNetTickMs_ != 0 && nowMs > prevProcessNetTickMs_) {
+        const double seconds =
+            static_cast<double>(nowMs - prevProcessNetTickMs_) / 1000.0;
+        auto pickTop = [&](const std::map<DWORD, ULONGLONG>& byPid, double& bps,
+                           std::wstring& name) {
+            DWORD topPid = 0;
+            ULONGLONG topBytes = 0;
+            for (const auto& [pid, bytes] : byPid) {
+                if (bytes > topBytes) {
+                    topPid = pid;
+                    topBytes = bytes;
+                }
+            }
+            if (topPid != 0) {
+                bps = static_cast<double>(topBytes) / seconds;
+                name = ProcessNameForPid(topPid);
+            }
+        };
+        pickTop(receivedByPid, out.topDownBps, out.topDownProcess);
+        pickTop(sentByPid, out.topUpBps, out.topUpProcess);
+    }
+    prevProcessNetTickMs_ = nowMs;
 }
 
 void MetricsCollector::SampleNetworkInfo(Metrics& out) {

@@ -42,12 +42,15 @@ constexpr int kBottomPad = 4;     // bottom margin below the last row
 constexpr int kBarW = 110;        // progress bar width
 constexpr int kBarH = 7;          // progress bar height
 constexpr int kLabelW = 44;       // CPU/MEM label column width
-constexpr int kNetLabelW = 52;    // UP/DOWN label column width (fits "DOWN")
+constexpr int kNetLabelW = 52;    // plain UP/DOWN label column width
+constexpr int kProcessNameW = 120; // process name / "UP < threshold" label width
 constexpr int kColGap = 4;        // gap between columns
 constexpr int kPctW = 50;         // percent column width ("100%")
 constexpr int kDetailW = 52;      // detail column width ("4C8T" / "15.6GB")
 constexpr int kCloseBtn = 24;     // close button box size
 constexpr int kCloseRight = 8;    // close button inset from the right edge
+constexpr int kSettingsBtn = 24;  // settings button box size
+constexpr int kBtnGap = 4;        // gap between header buttons
 
 // ------------------------------------------------------------------ fonts
 // Point sizes (scaled with DPI) and typefaces.
@@ -58,3 +61,7 @@ constexpr wchar_t kFontValName[] = L"Consolas";   // value face (monospace)
 
 // --------------------------------------------------------------- behavior
 constexpr UINT kRefreshMs = 1000;  // metrics refresh interval (milliseconds)
+// Default rate (bytes/sec) at/above which the top process name replaces the
+// UP/DOWN label; overridden at runtime by upThresholdBps=/downThresholdBps= in
+// config.txt (the settings dialog edits them in MB/s).
+constexpr double kDownProcessThresholdBps = 1.0 * 1024 * 1024;

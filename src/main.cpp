@@ -35,10 +35,16 @@ constexpr wchar_t kClassName[] = L"WinFloatMonitorClass";
 constexpr wchar_t kAppTitle[] = L"win-float-monitor";
 constexpr UINT_PTR kTimerId = 1;
 constexpr int kIdExit = 1001;
+// WM_NCHITTEST return value for the header settings button (custom code).
+constexpr WPARAM kHitSettings = 100;
 
 // Globals (single window process)
 static MetricsCollector* g_collector = nullptr;
 static Metrics g_metrics;
+static double g_upThresholdBps = kDownProcessThresholdBps;
+static double g_downThresholdBps = kDownProcessThresholdBps;
+static bool g_showTopProcess = true;  // replace UP/DOWN with top process name
+static bool g_isElevated = false;
 static HFONT g_fontUi = nullptr;
 static HFONT g_fontVal = nullptr;
 static std::wstring g_configPath;
@@ -56,9 +62,12 @@ static std::wstring ExeDir() {
     return (pos == std::wstring::npos) ? L"." : path.substr(0, pos);
 }
 
-static void LoadPosition(int& x, int& y) {
+static void LoadConfig(int& x, int& y) {
     x = 40;
     y = 40;
+    g_upThresholdBps = kDownProcessThresholdBps;
+    g_downThresholdBps = kDownProcessThresholdBps;
+    g_showTopProcess = true;
     FILE* f = nullptr;
     if (_wfopen_s(&f, g_configPath.c_str(), L"r, ccs=UTF-8") != 0 || !f) {
         return;
@@ -70,19 +79,33 @@ static void LoadPosition(int& x, int& y) {
             x = v;
         } else if (swscanf_s(line, L"y=%d", &v) == 1) {
             y = v;
+        } else if (swscanf_s(line, L"upThresholdBps=%lf", &g_upThresholdBps) == 1) {
+            if (g_upThresholdBps < 0.0) {
+                g_upThresholdBps = kDownProcessThresholdBps;
+            }
+        } else if (swscanf_s(line, L"downThresholdBps=%lf",
+                             &g_downThresholdBps) == 1) {
+            if (g_downThresholdBps < 0.0) {
+                g_downThresholdBps = kDownProcessThresholdBps;
+            }
+        } else if (swscanf_s(line, L"showTopProcess=%d", &v) == 1) {
+            g_showTopProcess = (v != 0);
         }
     }
     fclose(f);
 }
 
-static void SavePosition(HWND hwnd) {
+static void SaveConfig(HWND hwnd) {
     RECT rc{};
     GetWindowRect(hwnd, &rc);
     FILE* f = nullptr;
     if (_wfopen_s(&f, g_configPath.c_str(), L"w, ccs=UTF-8") != 0 || !f) {
         return;
     }
-    fwprintf(f, L"x=%d\ny=%d\n", rc.left, rc.top);
+    fwprintf(f, L"x=%d\ny=%d\nupThresholdBps=%.0f\ndownThresholdBps=%.0f\n"
+                L"showTopProcess=%d\n",
+             rc.left, rc.top, g_upThresholdBps, g_downThresholdBps,
+             g_showTopProcess ? 1 : 0);
     fclose(f);
 }
 
@@ -169,6 +192,14 @@ static RECT CloseBtnRect(int clientW) {
                 clientW - S(kCloseRight), S(kHeaderTop + kCloseBtn)};
 }
 
+// Settings button box in client coordinates (left of the close button).
+static RECT SettingsBtnRect(int clientW) {
+    return RECT{clientW - S(kCloseRight + kCloseBtn + kBtnGap + kSettingsBtn),
+                S(kHeaderTop),
+                clientW - S(kCloseRight + kCloseBtn + kBtnGap),
+                S(kHeaderTop + kSettingsBtn)};
+}
+
 // 3-letter English weekday names indexed by SYSTEMTIME::wDayOfWeek (0=Sun).
 static const wchar_t* const kWeekdays[7] = {L"SUN", L"MON", L"TUE", L"WED",
                                             L"THU", L"FRI", L"SAT"};
@@ -203,12 +234,15 @@ static void Paint(HWND hwnd) {
     RECT titleRc{S(kPad), S(kHeaderTop), w / 2, S(kHeaderTop + kHeaderH)};
     PaintText(mem, dateText, titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
               kFgDim, g_fontUi);
-    RECT clockRc{w / 2, S(kHeaderTop), w - S(kCloseRight + kCloseBtn),
+    RECT clockRc{w / 2, S(kHeaderTop), SettingsBtnRect(w).left,
                  S(kHeaderTop + kHeaderH)};
     PaintText(mem, clock, clockRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
               kFgDim, g_fontVal);
 
-    // Close button glyph.
+    // Header buttons: settings (left) and close (right).
+    RECT setRc = SettingsBtnRect(w);
+    PaintText(mem, L"⚙", setRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, kFgDim,
+              g_fontUi);
     RECT closeRc = CloseBtnRect(w);
     PaintText(mem, L"×", closeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
               kFgDim, g_fontVal);
@@ -259,20 +293,51 @@ static void Paint(HWND hwnd) {
     // Network rows
     const int netTop = S(kNetTop);
     auto netRow = [&](int rowIdx, const wchar_t* name, double bps,
-                      COLORREF nameColor) {
+                      COLORREF nameColor, int labelW) {
         const int rowH = S(kRowH);
         const int y = netTop + rowIdx * rowH;
         const int x0 = S(kPad) + S(kPanelPadX);
-        RECT nameRc{x0, y, x0 + S(kNetLabelW), y + rowH};
-        PaintText(mem, name, nameRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        RECT nameRc{x0, y, x0 + S(labelW), y + rowH};
+        PaintText(mem, name, nameRc,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                   nameColor, g_fontUi);
-        RECT valRc{x0 + S(kNetLabelW) + S(kColGap), y,
+        RECT valRc{x0 + S(labelW) + S(kColGap), y,
                    w - S(kPad) - S(kPanelPadX), y + rowH};
         PaintText(mem, FormatSpeed(bps), valRc,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, kFg, g_fontVal);
     };
-    netRow(0, L"UP", g_metrics.upBps, kUp);
-    netRow(1, L"DOWN", g_metrics.downBps, kDown);
+    // Process-name replacement needs elevation (per-process TCP stats) and
+    // can be disabled in Settings. Otherwise plain "UP"/"DOWN" labels are
+    // shown, without the threshold suffix.
+    const bool canReplace = g_isElevated && g_showTopProcess;
+    const bool showTopDownloader =
+        canReplace && g_metrics.downBps >= g_downThresholdBps &&
+        !g_metrics.topDownProcess.empty();
+    const bool showTopUploader =
+        canReplace && g_metrics.upBps >= g_upThresholdBps &&
+        !g_metrics.topUpProcess.empty();
+    auto netLabel = [&](bool replaced, const std::wstring& proc,
+                        const wchar_t* base, double thresholdBps) {
+        if (replaced) {
+            return proc;
+        }
+        if (!canReplace) {
+            return std::wstring(base);
+        }
+        // Below the threshold the label shows the threshold: "UP < 1.00 MB/s".
+        return std::wstring(base) + L" < " + FormatSpeed(thresholdBps);
+    };
+    const int labelW = canReplace ? kProcessNameW : kNetLabelW;
+    netRow(0,
+           netLabel(showTopUploader, g_metrics.topUpProcess, L"UP",
+                    g_upThresholdBps)
+               .c_str(),
+           g_metrics.upBps, kUp, labelW);
+    netRow(1,
+           netLabel(showTopDownloader, g_metrics.topDownProcess, L"DOWN",
+                    g_downThresholdBps)
+               .c_str(),
+           g_metrics.downBps, kDown, labelW);
 
     // NIC rows: one per active adapter. IPv4 on the left (column width fits
     // the longest IP so rows align), adapter name (ellipsized) on the right.
@@ -328,12 +393,213 @@ static void Paint(HWND hwnd) {
     EndPaint(hwnd, &ps);
 }
 
+// ------------------------------------------------------- settings dialog
+// Modal prompt for the separate UP/DOWN thresholds (the
+// kDownProcessThresholdBps default; edited in MB/s, stored as bytes/sec) and
+// an on/off toggle for the process-name replacement. Persisted to config.txt
+// as upThresholdBps=, downThresholdBps= and showTopProcess=.
+
+constexpr int kIdcUpThresholdEdit = 101;
+constexpr int kIdcDownThresholdEdit = 102;
+constexpr int kIdcShowTopProcess = 103;
+
+struct ThresholdDlgData {
+    HWND owner = nullptr;
+    double upValueBps = 0.0;
+    double downValueBps = 0.0;
+    bool showTopProcess = true;
+};
+
+static INT_PTR CALLBACK ThresholdDlgProc(HWND dlg, UINT msg, WPARAM wParam,
+                                         LPARAM lParam) {
+    switch (msg) {
+        case WM_INITDIALOG: {
+            SetWindowLongPtrW(dlg, DWLP_USER, lParam);
+            auto* data = reinterpret_cast<ThresholdDlgData*>(lParam);
+            wchar_t buf[32] = {};
+            // The edits work in MB/s; the stored thresholds are bytes/sec.
+            swprintf_s(buf, L"%.2f", data->upValueBps / (1024.0 * 1024.0));
+            SetDlgItemTextW(dlg, kIdcUpThresholdEdit, buf);
+            swprintf_s(buf, L"%.2f", data->downValueBps / (1024.0 * 1024.0));
+            SetDlgItemTextW(dlg, kIdcDownThresholdEdit, buf);
+            SendDlgItemMessageW(dlg, kIdcUpThresholdEdit, EM_SETSEL, 0, -1);
+            SendDlgItemMessageW(dlg, kIdcUpThresholdEdit, EM_SETLIMITTEXT, 15, 0);
+            SendDlgItemMessageW(dlg, kIdcDownThresholdEdit, EM_SETLIMITTEXT, 15,
+                                0);
+            SendDlgItemMessageW(dlg, kIdcShowTopProcess, BM_SETCHECK,
+                                data->showTopProcess ? BST_CHECKED : BST_UNCHECKED,
+                                0);
+            // Center over the owner and stay on top (the owner is topmost).
+            RECT ow{}, dw{};
+            GetWindowRect(data->owner, &ow);
+            GetWindowRect(dlg, &dw);
+            SetWindowPos(dlg, HWND_TOPMOST,
+                         ow.left + ((ow.right - ow.left) - (dw.right - dw.left)) / 2,
+                         ow.top + ((ow.bottom - ow.top) - (dw.bottom - dw.top)) / 2,
+                         0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            return TRUE;
+        }
+
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDOK) {
+                // Read both MB/s fields and convert to bytes/sec on success.
+                auto readMb = [&](int id, double& outBps) {
+                    wchar_t buf[32] = {};
+                    GetDlgItemTextW(dlg, id, buf, 32);
+                    double v = -1.0;
+                    if (swscanf_s(buf, L"%lf", &v) != 1 || v < 0.0) {
+                        return false;
+                    }
+                    outBps = v * 1024.0 * 1024.0;
+                    return true;
+                };
+                auto* data = reinterpret_cast<ThresholdDlgData*>(
+                    GetWindowLongPtrW(dlg, DWLP_USER));
+                if (!readMb(kIdcUpThresholdEdit, data->upValueBps) ||
+                    !readMb(kIdcDownThresholdEdit, data->downValueBps)) {
+                    MessageBoxW(dlg, L"Enter non-negative numbers (MB/s).",
+                                kAppTitle, MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                data->showTopProcess =
+                    SendDlgItemMessageW(dlg, kIdcShowTopProcess, BM_GETCHECK, 0,
+                                        0) == BST_CHECKED;
+                EndDialog(dlg, IDOK);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDCANCEL) {
+                EndDialog(dlg, IDCANCEL);
+                return TRUE;
+            }
+            break;
+    }
+    return FALSE;
+}
+
+// Minimal in-memory dialog-template writer (this project has no .rc file).
+struct TmplWriter {
+    BYTE* p;
+    explicit TmplWriter(BYTE* start) : p(start) {}
+    void Align4() {
+        p = reinterpret_cast<BYTE*>((reinterpret_cast<uintptr_t>(p) + 3u) &
+                                    ~static_cast<uintptr_t>(3u));
+    }
+    void Word(WORD v) {
+        *reinterpret_cast<WORD*>(p) = v;
+        p += 2;
+    }
+    void Dword(DWORD v) {
+        *reinterpret_cast<DWORD*>(p) = v;
+        p += 4;
+    }
+    void Short(short v) {
+        *reinterpret_cast<short*>(p) = v;
+        p += 2;
+    }
+    void Str(const wchar_t* s) {
+        do {
+            *reinterpret_cast<wchar_t*>(p) = *s;
+            p += sizeof(wchar_t);
+        } while (*s++);
+    }
+};
+
+// Builds a 7-control dialog: UP/DOWN threshold edits, replacement checkbox,
+// OK, Cancel.
+static DLGTEMPLATE* BuildThresholdTemplate(HLOCAL& mem) {
+    mem = LocalAlloc(LHND, 1024);
+    if (!mem) {
+        return nullptr;
+    }
+    BYTE* base = static_cast<BYTE*>(LocalLock(mem));
+    if (!base) {
+        LocalFree(mem);
+        mem = nullptr;
+        return nullptr;
+    }
+    ZeroMemory(base, 1024);
+    TmplWriter t(base);
+
+    t.Dword(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT |
+            DS_SHELLFONT | DS_CENTER);
+    t.Dword(0);    // dwExtendedStyle
+    t.Word(7);     // cdit
+    t.Short(0);    // x
+    t.Short(0);    // y
+    t.Short(224);  // cx
+    t.Short(104);  // cy
+    t.Word(0);     // no menu
+    t.Word(0);     // default dialog class
+    t.Str(L"Settings");
+    t.Word(9);          // point size
+    t.Word(FW_NORMAL);  // weight
+    t.p[0] = 0;         // italic
+    t.p[1] = DEFAULT_CHARSET;
+    t.p += 2;
+    t.Str(L"Segoe UI");
+
+    auto item = [&t](DWORD style, short x, short y, short cx, short cy,
+                     WORD id, WORD cls, const wchar_t* title) {
+        t.Align4();
+        t.Dword(style);
+        t.Dword(0);
+        t.Short(x);
+        t.Short(y);
+        t.Short(cx);
+        t.Short(cy);
+        t.Word(id);
+        t.Word(0xFFFF);
+        t.Word(cls);  // 0x80 BUTTON / 0x81 EDIT / 0x82 STATIC
+        t.Str(title);
+        t.Word(0);  // no extra creation data
+    };
+
+    item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 12, 64, 10, 100, 0x0082,
+         L"UP (MB/s):");
+    item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+         80, 10, 134, 14, kIdcUpThresholdEdit, 0x0081, L"");
+    item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 32, 64, 10, 104, 0x0082,
+         L"DOWN (MB/s):");
+    item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+         80, 30, 134, 14, kIdcDownThresholdEdit, 0x0081, L"");
+    item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 52, 204, 12,
+         kIdcShowTopProcess, 0x0080, L"Replace UP/DOWN with top process");
+    item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 62, 74, 60, 16,
+         IDOK, 0x0080, L"OK");
+    item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 132, 74, 60, 16,
+         IDCANCEL, 0x0080, L"Cancel");
+
+    LocalUnlock(mem);
+    return reinterpret_cast<DLGTEMPLATE*>(base);
+}
+
+static void OpenThresholdSettings(HWND owner) {
+    ThresholdDlgData data{owner, g_upThresholdBps, g_downThresholdBps,
+                          g_showTopProcess};
+    HLOCAL mem = nullptr;
+    DLGTEMPLATE* tpl = BuildThresholdTemplate(mem);
+    if (!tpl) {
+        return;
+    }
+    const INT_PTR r = DialogBoxIndirectParamW(
+        GetModuleHandleW(nullptr), tpl, owner, ThresholdDlgProc,
+        reinterpret_cast<LPARAM>(&data));
+    LocalFree(mem);
+    if (r == IDOK) {
+        g_upThresholdBps = data.upValueBps;
+        g_downThresholdBps = data.downValueBps;
+        g_showTopProcess = data.showTopProcess;
+        SaveConfig(owner);
+        InvalidateRect(owner, nullptr, FALSE);
+    }
+}
+
 // ---------------------------------------------------------------- window
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
                                 LPARAM lParam) {
     switch (msg) {
         case WM_NCHITTEST: {
-            // Close button receives real clicks; anywhere else drags.
+            // Header buttons receive real clicks; anywhere else drags.
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ScreenToClient(hwnd, &pt);
             RECT rc{};
@@ -342,12 +608,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
             if (PtInRect(&closeRc, pt)) {
                 return HTCLOSE;
             }
+            RECT setRc = SettingsBtnRect(rc.right);
+            if (PtInRect(&setRc, pt)) {
+                return kHitSettings;
+            }
             const LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
             return (hit == HTCLIENT) ? HTCAPTION : hit;
         }
 
         case WM_SETCURSOR:
-            if (LOWORD(lParam) == HTCLOSE) {
+            if (LOWORD(lParam) == HTCLOSE || LOWORD(lParam) == kHitSettings) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -356,6 +626,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_NCLBUTTONDOWN:
             if (wParam == HTCLOSE) {
                 DestroyWindow(hwnd);
+                return 0;
+            }
+            if (wParam == kHitSettings) {
+                OpenThresholdSettings(hwnd);
                 return 0;
             }
             break;
@@ -429,7 +703,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
             return 1;  // painted in WM_PAINT via back buffer
 
         case WM_DESTROY:
-            SavePosition(hwnd);
+            SaveConfig(hwnd);
             KillTimer(hwnd, kTimerId);
             PostQuitMessage(0);
             return 0;
@@ -454,6 +728,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     g_dpi = GetDpiForSystem();
 
     g_configPath = ExeDir() + L"\\config.txt";
+    g_isElevated = IsProcessElevated();
     MetricsCollector collector;
     g_collector = &collector;
 
@@ -468,7 +743,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
 
     int x = 40, y = 40;
-    LoadPosition(x, y);
+    LoadConfig(x, y);
 
     // WS_EX_TOOLWINDOW hides the window from the taskbar and Alt-Tab.
     // Initial height assumes one NIC row; refit after the first Sample().
