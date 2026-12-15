@@ -10,7 +10,13 @@ rem Undo:  schtasks /delete /tn "WinFloatMonitor" /f
 
 setlocal
 set "TASKNAME=WinFloatMonitor"
-set "EXE=%~dp0build\win-float-monitor.exe"
+
+rem --- locate exe: first existing path wins ---
+set "EXE="
+for %%P in (
+    "%~dp0build\win-float-monitor.exe"
+    "%~dp0win-float-monitor.exe"
+) do if not defined EXE if exist "%%~P" set "EXE=%%~P"
 
 rem --- self-elevate (net session fails for non-admin) ---
 net session >nul 2>&1
@@ -20,8 +26,8 @@ if errorlevel 1 (
     exit /b
 )
 
-if not exist "%EXE%" (
-    echo [FAIL] %EXE% not found - run build.bat first.
+if not defined EXE (
+    echo [FAIL] win-float-monitor.exe not found (tried %~dp0build and %~dp0) - run build.bat first.
     pause
     exit /b 1
 )
