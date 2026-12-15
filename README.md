@@ -5,7 +5,7 @@ Windows 桌面浮动监控小组件，可鼠标拖动的无边框置顶窗口
 - **UP/DOWN** 速率 ≥ 阈值时，标签替换为top 1进程名（非管理员运行不显示）
 - 纯 C++/Win32 + GDI 实现，无第三方依赖
 
-![screenshot](https://i.imgur.com/lEihjeK.png)
+![screenshot](https://i.imgur.com/yRKYWG0.png)
 
 ## 构建 / 运行
 
@@ -30,7 +30,7 @@ config.txt        # 窗口位置 + UP/DOWN 阈值 + 替换开关（自动生成�
 | 标题 | 日期 + 星期 3 位英文（左，如 `2026-11-30 MON`）+ 时钟居中（`HH:MM:SS`）+ 💾 保存 + ⚙ 设置 + X 关闭按钮 | `GetLocalTime` |
 | CPU | 占用率 % + 进度条（≥75% 橙色，≥90% 红色）+ 核心/线程数（如 4C8T） | `GetSystemTimes` / `GetLogicalProcessorInformation` |
 | MEM | 占用率 % + 进度条 + 总内存（如 15.6GB） | `GlobalMemoryStatusEx` |
-| UP | 上行速率（B/s ~ GB/s 自适应）；速率 ≥ 阈值时标签替换为 top 上行进程名，未替换时显示 `UP < 阈值`（见下节） | `GetIfTable2` Octets 差值（跳过 NDIS 筛选器克隆行）+ TCP ESTATS 按进程统计 |
+| UP | 上行速率（b/s ~ Gb/s 自适应）；速率 ≥ 阈值时标签替换为 top 上行进程名，未替换时显示 `UP < 阈值`（见下节） | `GetIfTable2` Octets 差值（跳过 NDIS 筛选器克隆行）+ TCP ESTATS 按进程统计 |
 | DOWN | 下行速率；速率 ≥ 阈值时标签替换为 top 下行进程名，未替换时显示 `DOWN < 阈值` | 同上 |
 | NIC | 每个活跃网卡一行：IPv4（左，列宽自适应）+ 网卡名（右，超长省略号），忽略 `169.*.*.*` 与 `127.*`，窗口高度随网卡数自适应 | `GetAdaptersAddresses` |
 
@@ -39,7 +39,7 @@ config.txt        # 窗口位置 + UP/DOWN 阈值 + 替换开关（自动生成�
 - 鼠标左键按住任意位置拖动（`WM_NCHITTEST` → `HTCAPTION`）
 - 右上角 X 按钮关闭程序（悬停手型光标），右键菜单 → Exit 备用（退出时记住窗口位置）
 - 右上角 💾 保存按钮：立即把当前屏幕坐标写入 config.txt，时钟位置短暂显示 `Saved` 3 秒
-- 右上角 ⚙ 设置按钮：UP/DOWN 替换阈值（MB/s，可分别设置）与 `Replace UP/DOWN with top process` 开关，保存到 config.txt
+- 右上角 ⚙ 设置按钮：UP/DOWN 替换阈值（Mb/s，可分别设置）与 `Replace UP/DOWN with top process` 开关，保存到 config.txt
 - Windows 11 圆角（`DwmSetWindowAttribute`）
 - GDI 双缓冲绘制，1 秒刷新（含IP）
 - 全布局按 DPI 等比缩放（96 DPI 设计单位 + `S()` 运行时缩放），跨 DPI 显示器拖动时 `WM_DPICHANGED` 自适应，高 DPI 下文字不截断
@@ -61,7 +61,7 @@ constexpr UINT kRefreshMs = 1000;  // 刷新间隔(ms)
 
 ## UP/DOWN top 进程名替换（需管理员权限）
 
-**行为**：上/下行速率 ≥ 各自阈值时，UP/DOWN 标签替换为对应的 top 进程名（如 `chrome.exe`）；低于阈值时标签显示 `UP < 1.00 MB/s` / `DOWN < 1.00 MB/s`（即当前阈值）。阈值可在右上角 ⚙ 设置窗口**分别**调整（MB/s，支持小数），也可用 `Replace UP/DOWN with top process` 开关整体关闭（关闭后为纯 `UP`/`DOWN` 标签）。**非管理员实例中该功能不可用**：UP/DOWN 显示为纯标签，不带 `<阈值>` 后缀。
+**行为**：上/下行速率 ≥ 各自阈值时，UP/DOWN 标签替换为对应的 top 进程名（如 `chrome.exe`）；低于阈值时标签显示 `UP < 10 Mb/s` / `DOWN < 10 Mb/s`（即当前阈值，Mb/s 整数显示）。阈值可在右上角 ⚙ 设置窗口**分别**调整（Mb/s，整数），也可用 `Replace UP/DOWN with top process` 开关整体关闭（关闭后为纯 `UP`/`DOWN` 标签）。**非管理员实例中该功能不可用**：UP/DOWN 显示为纯标签，不带 `<阈值>` 后缀。
 
 **为什么需要管理员权限（技术细节）**：
 
@@ -89,7 +89,7 @@ schtasks /create /tn "WinFloatMonitor" /tr "\"<exe路径>\"" /sc onlogon /rl hig
 **config.txt 键**（💾 保存按钮 / ⚙ 设置窗口点击 OK / 退出时写入）：
 
 - `x=` / `y=`：窗口屏幕坐标
-- `upThresholdBps=` / `downThresholdBps=`：UP/DOWN 阈值，字节/秒（设置窗口按 MB/s 编辑）
+- `upThresholdBps=` / `downThresholdBps=`：UP/DOWN 阈值，字节/秒（设置窗口按 Mb/s 整数编辑）
 - `showTopProcess=`：`1` = 启用替换，`0` = 关闭
 
 ## 源码结构

@@ -357,7 +357,7 @@ static void Paint(HWND hwnd) {
         if (!canReplace) {
             return std::wstring(base);
         }
-        // Below the threshold the label shows the threshold: "UP < 1.00 MB/s".
+        // Below the threshold the label shows the threshold: "UP < 10 Mb/s".
         return std::wstring(base) + L" < " + FormatSpeed(thresholdBps);
     };
     const int labelW = canReplace ? kProcessNameW : kNetLabelW;
@@ -428,7 +428,7 @@ static void Paint(HWND hwnd) {
 
 // ------------------------------------------------------- settings dialog
 // Modal prompt for the separate UP/DOWN thresholds (the
-// kDownProcessThresholdBps default; edited in MB/s, stored as bytes/sec) and
+// kDownProcessThresholdBps default; edited in Mb/s, stored as bytes/sec) and
 // an on/off toggle for the process-name replacement. Persisted to config.txt
 // as upThresholdBps=, downThresholdBps= and showTopProcess=.
 
@@ -450,10 +450,10 @@ static INT_PTR CALLBACK ThresholdDlgProc(HWND dlg, UINT msg, WPARAM wParam,
             SetWindowLongPtrW(dlg, DWLP_USER, lParam);
             auto* data = reinterpret_cast<ThresholdDlgData*>(lParam);
             wchar_t buf[32] = {};
-            // The edits work in MB/s; the stored thresholds are bytes/sec.
-            swprintf_s(buf, L"%.2f", data->upValueBps / (1024.0 * 1024.0));
+            // The edits work in Mb/s (integer); the stored thresholds are bytes/sec.
+            swprintf_s(buf, L"%.0f", data->upValueBps * 8.0 / 1000000.0);
             SetDlgItemTextW(dlg, kIdcUpThresholdEdit, buf);
-            swprintf_s(buf, L"%.2f", data->downValueBps / (1024.0 * 1024.0));
+            swprintf_s(buf, L"%.0f", data->downValueBps * 8.0 / 1000000.0);
             SetDlgItemTextW(dlg, kIdcDownThresholdEdit, buf);
             SendDlgItemMessageW(dlg, kIdcUpThresholdEdit, EM_SETSEL, 0, -1);
             SendDlgItemMessageW(dlg, kIdcUpThresholdEdit, EM_SETLIMITTEXT, 15, 0);
@@ -475,7 +475,7 @@ static INT_PTR CALLBACK ThresholdDlgProc(HWND dlg, UINT msg, WPARAM wParam,
 
         case WM_COMMAND:
             if (LOWORD(wParam) == IDOK) {
-                // Read both MB/s fields and convert to bytes/sec on success.
+                // Read both Mb/s fields and convert to bytes/sec on success.
                 auto readMb = [&](int id, double& outBps) {
                     wchar_t buf[32] = {};
                     GetDlgItemTextW(dlg, id, buf, 32);
@@ -483,14 +483,14 @@ static INT_PTR CALLBACK ThresholdDlgProc(HWND dlg, UINT msg, WPARAM wParam,
                     if (swscanf_s(buf, L"%lf", &v) != 1 || v < 0.0) {
                         return false;
                     }
-                    outBps = v * 1024.0 * 1024.0;
+                    outBps = v * 1000000.0 / 8.0;
                     return true;
                 };
                 auto* data = reinterpret_cast<ThresholdDlgData*>(
                     GetWindowLongPtrW(dlg, DWLP_USER));
                 if (!readMb(kIdcUpThresholdEdit, data->upValueBps) ||
                     !readMb(kIdcDownThresholdEdit, data->downValueBps)) {
-                    MessageBoxW(dlg, L"Enter non-negative numbers (MB/s).",
+                    MessageBoxW(dlg, L"Enter non-negative numbers (Mb/s).",
                                 kAppTitle, MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
@@ -588,11 +588,11 @@ static DLGTEMPLATE* BuildThresholdTemplate(HLOCAL& mem) {
     };
 
     item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 12, 64, 10, 100, 0x0082,
-         L"UP (MB/s):");
+         L"UP (Mb/s):");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
          80, 10, 134, 14, kIdcUpThresholdEdit, 0x0081, L"");
     item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 32, 64, 10, 104, 0x0082,
-         L"DOWN (MB/s):");
+         L"DOWN (Mb/s):");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
          80, 30, 134, 14, kIdcDownThresholdEdit, 0x0081, L"");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 52, 204, 12,

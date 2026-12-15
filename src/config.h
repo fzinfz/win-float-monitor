@@ -64,5 +64,5 @@ constexpr wchar_t kFontValName[] = L"Consolas";   // value face (monospace)
 constexpr UINT kRefreshMs = 1000;  // metrics refresh interval (milliseconds)
 // Default rate (bytes/sec) at/above which the top process name replaces the
 // UP/DOWN label; overridden at runtime by upThresholdBps=/downThresholdBps= in
-// config.txt (the settings dialog edits them in MB/s).
+// config.txt (the settings dialog edits them in Mb/s).
 constexpr double kDownProcessThresholdBps = 1.0 * 1024 * 1024;

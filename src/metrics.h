@@ -89,7 +89,7 @@ private:
 // Per-process TCP stats (SetPerTcpConnectionEStats) require elevation.
 bool IsProcessElevated();
 
-// Format bytes/sec as "B/s", "KB/s", "MB/s" or "GB/s".
+// Format bytes/sec as bits: "b/s", "Kb/s", "Mb/s" or "Gb/s" (SI 1000, integer).
 std::wstring FormatSpeed(double bps);
 // Format a byte count as "MB" or "GB".
 std::wstring FormatBytes(double n);

@@ -426,14 +426,15 @@ void MetricsCollector::SampleNetworkInfo(Metrics& out) {
 
 std::wstring FormatSpeed(double bps) {
     wchar_t buf[32] = {};
-    if (bps < 1024.0) {
-        swprintf_s(buf, L"%.0f B/s", bps);
-    } else if (bps < 1024.0 * 1024.0) {
-        swprintf_s(buf, L"%.1f KB/s", bps / 1024.0);
-    } else if (bps < 1024.0 * 1024.0 * 1024.0) {
-        swprintf_s(buf, L"%.2f MB/s", bps / (1024.0 * 1024.0));
+    const double bits = bps * 8.0;
+    if (bits < 1000.0) {
+        swprintf_s(buf, L"%.0f b/s", bits);
+    } else if (bits < 1000.0 * 1000.0) {
+        swprintf_s(buf, L"%.0f Kb/s", bits / 1000.0);
+    } else if (bits < 1000.0 * 1000.0 * 1000.0) {
+        swprintf_s(buf, L"%.0f Mb/s", bits / (1000.0 * 1000.0));
     } else {
-        swprintf_s(buf, L"%.2f GB/s", bps / (1024.0 * 1024.0 * 1024.0));
+        swprintf_s(buf, L"%.0f Gb/s", bits / (1000.0 * 1000.0 * 1000.0));
     }
     return buf;
 }
