@@ -1,6 +1,27 @@
 # win-float-monitor
 
-Windows 桌面浮动监控小组件：可鼠标拖动的无边框置顶窗口，实时显示 **CPU / 内存占用率** 与 **网络上行 / 下行速率**。纯 C++/Win32 + GDI 实现，无第三方依赖。
+Windows 桌面浮动监控小组件，可鼠标拖动的无边框置顶窗口
+- 每秒刷新 **CPU / 内存占用率** + **网络上行 / 下行速率** + **多网卡IP**
+- **UP/DOWN** 速率 ≥ 阈值时，标签替换为top 1进程名（非管理员运行不显示）
+- 纯 C++/Win32 + GDI 实现，无第三方依赖
+
+![screenshot](https://i.imgur.com/lEihjeK.png)
+
+## 构建 / 运行
+
+```bat
+build.bat         # 直连 cl.exe MSVC编译，输出 build\win-float-monitor.exe
+run.bat           # 首次会自动 build，然后启动
+install-autostart.bat  # 创建管理员登录自启任务（schtasks，需一次 UAC）
+config.txt        # 窗口位置 + UP/DOWN 阈值 + 替换开关（自动生成，已 gitignore）
+```
+
+`build.bat` 已直连本机工具链（无需 VsDevCmd）：
+
+| 组件 | 路径 |
+|------|------|
+| MSVC 14.52 | `Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025` |
+| Windows SDK 10.0.26100.0 | `Windows Kits\10` |
 
 ## 功能
 
@@ -38,21 +59,6 @@ constexpr UINT kRefreshMs = 1000;  // 刷新间隔(ms)
 // 配色(kBg/kPanel/kFg/...)、字体(kFontUiPt/kFontValPt/字体名)
 ```
 
-
-## 构建 / 运行
-
-```bat
-build.bat     :: MSVC 编译，输出 build\win-float-monitor.exe
-run.bat       :: 首次会自动 build，然后启动
-```
-
-`build.bat` 已直连本机工具链（无需 VsDevCmd）：
-
-| 组件 | 路径 |
-|------|------|
-| MSVC 14.52 | `Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025` |
-| Windows SDK 10.0.26100.0 | `Windows Kits\10` |
-
 ## UP/DOWN top 进程名替换（需管理员权限）
 
 **行为**：上/下行速率 ≥ 各自阈值时，UP/DOWN 标签替换为对应的 top 进程名（如 `chrome.exe`）；低于阈值时标签显示 `UP < 1.00 MB/s` / `DOWN < 1.00 MB/s`（即当前阈值）。阈值可在右上角 ⚙ 设置窗口**分别**调整（MB/s，支持小数），也可用 `Replace UP/DOWN with top process` 开关整体关闭（关闭后为纯 `UP`/`DOWN` 标签）。**非管理员实例中该功能不可用**：UP/DOWN 显示为纯标签，不带 `<阈值>` 后缀。
@@ -86,17 +92,13 @@ schtasks /create /tn "WinFloatMonitor" /tr "\"<exe路径>\"" /sc onlogon /rl hig
 - `upThresholdBps=` / `downThresholdBps=`：UP/DOWN 阈值，字节/秒（设置窗口按 MB/s 编辑）
 - `showTopProcess=`：`1` = 启用替换，`0` = 关闭
 
-## 结构
+## 源码结构
 
 ```
 src/config.h      # 可调参数：配色 / 布局间距 / 列宽 / 字体 / 刷新间隔
 src/main.cpp      # Win32 窗口 / 拖动 / GDI 绘制 / 设置窗口 / 配置持久化
 src/metrics.h     # 指标采集接口
 src/metrics.cpp   # GetSystemTimes / GlobalMemoryStatusEx / GetIfTable / GetAdaptersAddresses / TCP ESTATS 按进程统计
-build.bat         # 直连 cl.exe 编译
-run.bat           # 构建 + 启动
-install-autostart.bat  # 创建管理员登录自启任务（schtasks，需一次 UAC）
-config.txt        # 窗口位置 + UP/DOWN 阈值 + 替换开关（自动生成，已 gitignore）
 ```
 
 ## 环境
