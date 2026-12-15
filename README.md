@@ -6,7 +6,7 @@ Windows 桌面浮动监控小组件：可鼠标拖动的无边框置顶窗口，
 
 | 指标 | 显示内容 | 数据来源 |
 |------|----------|----------|
-| 标题 | 日期 + 星期 3 位英文（如 `2026-11-30 MON`）+ 时钟 + ⚙ 设置按钮 + X 关闭按钮 | `GetLocalTime` |
+| 标题 | 日期 + 星期 3 位英文（左，如 `2026-11-30 MON`）+ 时钟居中（`HH:MM:SS`）+ 💾 保存 + ⚙ 设置 + X 关闭按钮 | `GetLocalTime` |
 | CPU | 占用率 % + 进度条（≥75% 橙色，≥90% 红色）+ 核心/线程数（如 4C8T） | `GetSystemTimes` / `GetLogicalProcessorInformation` |
 | MEM | 占用率 % + 进度条 + 总内存（如 15.6GB） | `GlobalMemoryStatusEx` |
 | UP | 上行速率（B/s ~ GB/s 自适应）；速率 ≥ 阈值时标签替换为 top 上行进程名，未替换时显示 `UP < 阈值`（见下节） | `GetIfTable` Octets 差值 + TCP ESTATS 按进程统计 |
@@ -17,6 +17,7 @@ Windows 桌面浮动监控小组件：可鼠标拖动的无边框置顶窗口，
 - 无边框、置顶、不进任务栏（`WS_EX_TOOLWINDOW`）
 - 鼠标左键按住任意位置拖动（`WM_NCHITTEST` → `HTCAPTION`）
 - 右上角 X 按钮关闭程序（悬停手型光标），右键菜单 → Exit 备用（退出时记住窗口位置）
+- 右上角 💾 保存按钮：立即把当前屏幕坐标写入 config.txt，时钟位置短暂显示 `Saved` 3 秒
 - 右上角 ⚙ 设置按钮：UP/DOWN 替换阈值（MB/s，可分别设置）与 `Replace UP/DOWN with top process` 开关，保存到 config.txt
 - Windows 11 圆角（`DwmSetWindowAttribute`）
 - GDI 双缓冲绘制，1 秒刷新（含IP）
@@ -79,8 +80,9 @@ schtasks /create /tn "WinFloatMonitor" /tr "\"<exe路径>\"" /sc onlogon /rl hig
 
 登录时由计划任务以最高权限启动，**不再弹 UAC**。撤销：`schtasks /delete /tn "WinFloatMonitor" /f`。也可手动右键 exe →「以管理员身份运行」；普通权限手动启动时替换功能不可用（属预期）。
 
-**config.txt 键**（⚙ 设置窗口点击 OK / 退出时写入）：
+**config.txt 键**（💾 保存按钮 / ⚙ 设置窗口点击 OK / 退出时写入）：
 
+- `x=` / `y=`：窗口屏幕坐标
 - `upThresholdBps=` / `downThresholdBps=`：UP/DOWN 阈值，字节/秒（设置窗口按 MB/s 编辑）
 - `showTopProcess=`：`1` = 启用替换，`0` = 关闭
 

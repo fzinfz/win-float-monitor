@@ -50,6 +50,7 @@ constexpr int kDetailW = 52;      // detail column width ("4C8T" / "15.6GB")
 constexpr int kCloseBtn = 24;     // close button box size
 constexpr int kCloseRight = 8;    // close button inset from the right edge
 constexpr int kSettingsBtn = 24;  // settings button box size
+constexpr int kSaveBtn = 24;      // save button box size
 constexpr int kBtnGap = 4;        // gap between header buttons
 
 // ------------------------------------------------------------------ fonts

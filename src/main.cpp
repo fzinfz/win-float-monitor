@@ -34,9 +34,11 @@ constexpr int kNetTop = kPanelTop + kPanelH + kGap;  // UP row y
 constexpr wchar_t kClassName[] = L"WinFloatMonitorClass";
 constexpr wchar_t kAppTitle[] = L"win-float-monitor";
 constexpr UINT_PTR kTimerId = 1;
+constexpr UINT_PTR kSavedTimerId = 2;  // one-shot: hide the "Saved" flash
 constexpr int kIdExit = 1001;
-// WM_NCHITTEST return value for the header settings button (custom code).
+// WM_NCHITTEST return values for the header buttons (custom codes).
 constexpr WPARAM kHitSettings = 100;
+constexpr WPARAM kHitSave = 101;
 
 // Globals (single window process)
 static MetricsCollector* g_collector = nullptr;
@@ -45,6 +47,7 @@ static double g_upThresholdBps = kDownProcessThresholdBps;
 static double g_downThresholdBps = kDownProcessThresholdBps;
 static bool g_showTopProcess = true;  // replace UP/DOWN with top process name
 static bool g_isElevated = false;
+static bool g_showSaved = false;  // flash "Saved" in place of the clock
 static HFONT g_fontUi = nullptr;
 static HFONT g_fontVal = nullptr;
 static std::wstring g_configPath;
@@ -200,6 +203,16 @@ static RECT SettingsBtnRect(int clientW) {
                 S(kHeaderTop + kSettingsBtn)};
 }
 
+// Save button box in client coordinates (left of the settings button).
+static RECT SaveBtnRect(int clientW) {
+    return RECT{clientW - S(kCloseRight + kCloseBtn + kBtnGap + kSettingsBtn +
+                           kBtnGap + kSaveBtn),
+                S(kHeaderTop),
+                clientW - S(kCloseRight + kCloseBtn + kBtnGap + kSettingsBtn +
+                           kBtnGap),
+                S(kHeaderTop + kSaveBtn)};
+}
+
 // 3-letter English weekday names indexed by SYSTEMTIME::wDayOfWeek (0=Sun).
 static const wchar_t* const kWeekdays[7] = {L"SUN", L"MON", L"TUE", L"WED",
                                             L"THU", L"FRI", L"SAT"};
@@ -222,7 +235,7 @@ static void Paint(HWND hwnd) {
     FillRect(mem, &rc, bgBrush);
     DeleteObject(bgBrush);
 
-    // Header: date + weekday (3-letter English), clock, close button.
+    // Header: date (left), clock (center), save + settings + close (right).
     wchar_t clock[16] = {};
     wchar_t dateText[32] = {};
     SYSTEMTIME st{};
@@ -231,15 +244,35 @@ static void Paint(HWND hwnd) {
     swprintf_s(dateText, L"%04u-%02u-%02u %s", st.wYear, st.wMonth, st.wDay,
                kWeekdays[st.wDayOfWeek % 7]);
 
-    RECT titleRc{S(kPad), S(kHeaderTop), w / 2, S(kHeaderTop + kHeaderH)};
-    PaintText(mem, dateText, titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-              kFgDim, g_fontUi);
-    RECT clockRc{w / 2, S(kHeaderTop), SettingsBtnRect(w).left,
-                 S(kHeaderTop + kHeaderH)};
-    PaintText(mem, clock, clockRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-              kFgDim, g_fontVal);
+    // The clock sits in the middle of the header; after Save it reads "Saved".
+    const wchar_t* centerText = g_showSaved ? L"Saved" : clock;
+    RECT headerBand{0, S(kHeaderTop), w, S(kHeaderTop + kHeaderH)};
+    RECT clockRc = headerBand;
+    PaintText(mem, centerText, clockRc,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, kFgDim, g_fontVal);
 
-    // Header buttons: settings (left) and close (right).
+    // Date on the left, ellipsized so it never runs into the centered clock.
+    SIZE clockExtent{};
+    {
+        HGDIOBJ oldFont = SelectObject(mem, g_fontVal);
+        GetTextExtentPoint32W(mem, centerText,
+                              static_cast<int>(wcslen(centerText)),
+                              &clockExtent);
+        SelectObject(mem, oldFont);
+    }
+    RECT titleRc{S(kPad), S(kHeaderTop),
+                 (w - clockExtent.cx) / 2 - S(kColGap),
+                 S(kHeaderTop + kHeaderH)};
+    if (titleRc.right > titleRc.left) {
+        PaintText(mem, dateText, titleRc,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                  kFgDim, g_fontUi);
+    }
+
+    // Header buttons: save (left), settings (middle), close (right).
+    RECT saveRc = SaveBtnRect(w);
+    PaintText(mem, L"💾", saveRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              kFgDim, g_fontUi);
     RECT setRc = SettingsBtnRect(w);
     PaintText(mem, L"⚙", setRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE, kFgDim,
               g_fontUi);
@@ -612,12 +645,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
             if (PtInRect(&setRc, pt)) {
                 return kHitSettings;
             }
+            RECT saveRc = SaveBtnRect(rc.right);
+            if (PtInRect(&saveRc, pt)) {
+                return kHitSave;
+            }
             const LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
             return (hit == HTCLIENT) ? HTCAPTION : hit;
         }
 
         case WM_SETCURSOR:
-            if (LOWORD(lParam) == HTCLOSE || LOWORD(lParam) == kHitSettings) {
+            if (LOWORD(lParam) == HTCLOSE || LOWORD(lParam) == kHitSettings ||
+                LOWORD(lParam) == kHitSave) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -630,6 +668,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
             if (wParam == kHitSettings) {
                 OpenThresholdSettings(hwnd);
+                return 0;
+            }
+            if (wParam == kHitSave) {
+                // Persist the current screen position and flash "Saved".
+                SaveConfig(hwnd);
+                g_showSaved = true;
+                SetTimer(hwnd, kSavedTimerId, 3000, nullptr);
+                InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
             break;
@@ -660,6 +706,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
             return 0;
 
         case WM_TIMER:
+            if (wParam == kSavedTimerId) {
+                // "Saved" flash expired: restore the clock on the next paint.
+                KillTimer(hwnd, kSavedTimerId);
+                g_showSaved = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (wParam == kTimerId && g_collector) {
                 g_metrics = g_collector->Sample();
                 // Grow/shrink when the NIC row count changes.
@@ -705,6 +758,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_DESTROY:
             SaveConfig(hwnd);
             KillTimer(hwnd, kTimerId);
+            KillTimer(hwnd, kSavedTimerId);
             PostQuitMessage(0);
             return 0;
     }
