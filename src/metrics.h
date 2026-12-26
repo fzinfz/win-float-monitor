@@ -16,7 +16,7 @@
 
 // One active network adapter with its IPv4 address.
 struct NicInfo {
-    std::wstring name;           // adapter friendly name
+    std::wstring name;           // SSID for Wi-Fi, else adapter friendly name
     std::wstring ipV4;           // dotted IPv4 (never 169.*.*.* / 127.*)
 };
 

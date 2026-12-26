@@ -48,7 +48,7 @@ cl /nologo /std:c++17 /O2 /W4 /EHsc /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN
    /Fo"%~dp0build\\" /Fe"%~dp0build\win-float-monitor.exe" ^
    "%~dp0src\main.cpp" "%~dp0src\metrics.cpp" ^
    /link /SUBSYSTEM:WINDOWS /INCREMENTAL:NO ^
-   user32.lib gdi32.lib dwmapi.lib iphlpapi.lib advapi32.lib
+   user32.lib gdi32.lib dwmapi.lib iphlpapi.lib advapi32.lib wlanapi.lib
 
 if errorlevel 1 (
     echo [FAIL] build failed

@@ -6,10 +6,12 @@
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <tlhelp32.h>
+#include <wlanapi.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -17,6 +19,7 @@
 
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "advapi32.lib")  // OpenProcessToken / GetTokenInformation
+#pragma comment(lib, "wlanapi.lib")  // WlanOpenHandle / WlanQueryInterface
 
 namespace {
 
@@ -58,6 +61,69 @@ std::wstring ProcessNameForPid(DWORD pid) {
     }
     CloseHandle(snap);
     return name;
+}
+
+// "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" — matches AdapterName style.
+std::wstring GuidToString(const GUID& g) {
+    wchar_t buf[64] = {};
+    swprintf_s(buf,
+               L"{%08lX-%04hX-%04hX-%02hhX%02hhX-%02hhX%02hhX%02hhX%02hhX%02hhX%02hhX}",
+               g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2],
+               g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
+    return buf;
+}
+
+// SSID of every currently connected Wi-Fi interface, keyed by interface GUID.
+std::map<std::wstring, std::wstring> QueryWifiSsids() {
+    std::map<std::wstring, std::wstring> byGuid;
+    HANDLE client = nullptr;
+    DWORD negotiated = 0;
+    if (WlanOpenHandle(2, nullptr, &negotiated, &client) != ERROR_SUCCESS) {
+        return byGuid;
+    }
+
+    WLAN_INTERFACE_INFO_LIST* list = nullptr;
+    if (WlanEnumInterfaces(client, nullptr, &list) == ERROR_SUCCESS) {
+        for (DWORD i = 0; i < list->dwNumberOfItems; ++i) {
+            const GUID& guid = list->InterfaceInfo[i].InterfaceGuid;
+            WLAN_CONNECTION_ATTRIBUTES* conn = nullptr;
+            DWORD size = 0;
+            if (WlanQueryInterface(client, &guid,
+                                   wlan_intf_opcode_current_connection, nullptr,
+                                   &size, reinterpret_cast<PVOID*>(&conn),
+                                   nullptr) != ERROR_SUCCESS ||
+                conn == nullptr) {
+                continue;
+            }
+            std::wstring ssid;
+            if (conn->isState == wlan_interface_state_connected) {
+                const DOT11_SSID& raw =
+                    conn->wlanAssociationAttributes.dot11Ssid;
+                if (raw.uSSIDLength > 0) {
+                    const int n = MultiByteToWideChar(
+                        CP_UTF8, 0, reinterpret_cast<const char*>(raw.ucSSID),
+                        static_cast<int>(raw.uSSIDLength), nullptr, 0);
+                    if (n > 0) {
+                        ssid.resize(static_cast<size_t>(n));
+                        MultiByteToWideChar(
+                            CP_UTF8, 0,
+                            reinterpret_cast<const char*>(raw.ucSSID),
+                            static_cast<int>(raw.uSSIDLength), ssid.data(), n);
+                    }
+                }
+                if (ssid.empty() && conn->strProfileName[0] != L'\0') {
+                    ssid = conn->strProfileName;  // hidden SSID
+                }
+            }
+            WlanFreeMemory(conn);
+            if (!ssid.empty()) {
+                byGuid[GuidToString(guid)] = ssid;
+            }
+        }
+        WlanFreeMemory(list);
+    }
+    WlanCloseHandle(client, nullptr);
+    return byGuid;
 }
 
 }  // namespace
@@ -396,6 +462,9 @@ void MetricsCollector::SampleNetworkInfo(Metrics& out) {
         return;
     }
 
+    // Wi-Fi adapters show the connected SSID instead of the NIC name.
+    const std::map<std::wstring, std::wstring> wifiSsids = QueryWifiSsids();
+
     for (auto* a = addrs; a != nullptr; a = a->Next) {
         if (a->OperStatus != IfOperStatusUp ||
             a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
@@ -418,6 +487,15 @@ void MetricsCollector::SampleNetworkInfo(Metrics& out) {
             NicInfo info;
             info.ipV4 = ip;
             info.name = (a->FriendlyName != nullptr) ? a->FriendlyName : L"";
+            if (a->IfType == IF_TYPE_IEEE80211) {
+                GUID guid{};
+                if (ConvertInterfaceLuidToGuid(&a->Luid, &guid) == NO_ERROR) {
+                    const auto it = wifiSsids.find(GuidToString(guid));
+                    if (it != wifiSsids.end()) {
+                        info.name = L"* " + it->second;
+                    }
+                }
+            }
             out.nics.push_back(std::move(info));
             break;  // first valid IPv4 per adapter
         }

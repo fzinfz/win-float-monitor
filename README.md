@@ -3,6 +3,7 @@
 Windows 桌面浮动监控小组件，可鼠标拖动的无边框置顶窗口
 - 每秒刷新 **CPU / 内存占用率** + **网络上行 / 下行速率** + **多网卡IP**
 - **UP/DOWN** 速率 ≥ 阈值时，标签替换为top 1进程名（非管理员运行不显示）
+- 无线网卡：显示SSID
 - 纯 C++/Win32 + GDI 实现，无第三方依赖
 
 ![screenshot](https://i.imgur.com/yRKYWG0.png)
