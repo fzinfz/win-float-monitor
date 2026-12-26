@@ -537,8 +537,8 @@ struct TmplWriter {
     }
 };
 
-// Builds a 7-control dialog: UP/DOWN threshold edits, replacement checkbox,
-// OK, Cancel.
+// Builds an 8-control dialog: UP/DOWN threshold edits, replacement checkbox,
+// OK, Cancel, version label.
 static DLGTEMPLATE* BuildThresholdTemplate(HLOCAL& mem) {
     mem = LocalAlloc(LHND, 1024);
     if (!mem) {
@@ -556,11 +556,11 @@ static DLGTEMPLATE* BuildThresholdTemplate(HLOCAL& mem) {
     t.Dword(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT |
             DS_SHELLFONT | DS_CENTER);
     t.Dword(0);    // dwExtendedStyle
-    t.Word(7);     // cdit
+    t.Word(8);     // cdit
     t.Short(0);    // x
     t.Short(0);    // y
     t.Short(224);  // cx
-    t.Short(104);  // cy
+    t.Short(112);  // cy
     t.Word(0);     // no menu
     t.Word(0);     // default dialog class
     t.Str(L"Settings");
@@ -588,19 +588,21 @@ static DLGTEMPLATE* BuildThresholdTemplate(HLOCAL& mem) {
     };
 
     item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 12, 64, 10, 100, 0x0082,
-         L"UP (Mb/s):");
+         L"if UP > Mb/s ");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
          80, 10, 134, 14, kIdcUpThresholdEdit, 0x0081, L"");
     item(WS_CHILD | WS_VISIBLE | SS_LEFT, 10, 32, 64, 10, 104, 0x0082,
-         L"DOWN (Mb/s):");
+         L"if DOWN > Mb/s ");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
          80, 30, 134, 14, kIdcDownThresholdEdit, 0x0081, L"");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 52, 204, 12,
-         kIdcShowTopProcess, 0x0080, L"Replace UP/DOWN with top process");
+         kIdcShowTopProcess, 0x0080, L"then replace UP/DOWN with top process (need admin/UAC)");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 62, 74, 60, 16,
          IDOK, 0x0080, L"OK");
     item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 132, 74, 60, 16,
          IDCANCEL, 0x0080, L"Cancel");
+    item(WS_CHILD | WS_VISIBLE | SS_CENTER, 10, 94, 204, 10, 105, 0x0082,
+         kVersion);
 
     LocalUnlock(mem);
     return reinterpret_cast<DLGTEMPLATE*>(base);

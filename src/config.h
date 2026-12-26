@@ -66,3 +66,6 @@ constexpr UINT kRefreshMs = 1000;  // metrics refresh interval (milliseconds)
 // UP/DOWN label; overridden at runtime by upThresholdBps=/downThresholdBps= in
 // config.txt (the settings dialog edits them in Mb/s).
 constexpr double kDownProcessThresholdBps = 1.0 * 1024 * 1024;
+
+// ----------------------------------------------------------------- version
+constexpr wchar_t kVersion[] = L"v0.1.3";  // shown at the bottom of Settings
